@@ -1,0 +1,522 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>♟ Chess Game</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.2/babel.min.js"></script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; background: #0d0d0d; font-family: 'Georgia', serif; }
+    #root { min-height: 100vh; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useEffect, useCallback, useRef } = React;
+
+    // ─── Constants ────────────────────────────────────────────────────────────
+    const PIECES = {
+      wK:"♔", wQ:"♕", wR:"♖", wB:"♗", wN:"♘", wP:"♙",
+      bK:"♚", bQ:"♛", bR:"♜", bB:"♝", bN:"♞", bP:"♟",
+    };
+
+    const PIECE_VALUES = { K:20000, Q:900, R:500, B:330, N:320, P:100 };
+
+    const POSITION_TABLES = {
+      P:[
+        [0,0,0,0,0,0,0,0],[50,50,50,50,50,50,50,50],[10,10,20,30,30,20,10,10],
+        [5,5,10,25,25,10,5,5],[0,0,0,20,20,0,0,0],[5,-5,-10,0,0,-10,-5,5],
+        [5,10,10,-20,-20,10,10,5],[0,0,0,0,0,0,0,0],
+      ],
+      N:[
+        [-50,-40,-30,-30,-30,-30,-40,-50],[-40,-20,0,0,0,0,-20,-40],
+        [-30,0,10,15,15,10,0,-30],[-30,5,15,20,20,15,5,-30],
+        [-30,0,15,20,20,15,0,-30],[-30,5,10,15,15,10,5,-30],
+        [-40,-20,0,5,5,0,-20,-40],[-50,-40,-30,-30,-30,-30,-40,-50],
+      ],
+      B:[
+        [-20,-10,-10,-10,-10,-10,-10,-20],[-10,0,0,0,0,0,0,-10],
+        [-10,0,5,10,10,5,0,-10],[-10,5,5,10,10,5,5,-10],
+        [-10,0,10,10,10,10,0,-10],[-10,10,10,10,10,10,10,-10],
+        [-10,5,0,0,0,0,5,-10],[-20,-10,-10,-10,-10,-10,-10,-20],
+      ],
+      R:[
+        [0,0,0,0,0,0,0,0],[5,10,10,10,10,10,10,5],[-5,0,0,0,0,0,0,-5],
+        [-5,0,0,0,0,0,0,-5],[-5,0,0,0,0,0,0,-5],[-5,0,0,0,0,0,0,-5],
+        [-5,0,0,0,0,0,0,-5],[0,0,0,5,5,0,0,0],
+      ],
+      Q:[
+        [-20,-10,-10,-5,-5,-10,-10,-20],[-10,0,0,0,0,0,0,-10],
+        [-10,0,5,5,5,5,0,-10],[-5,0,5,5,5,5,0,-5],
+        [0,0,5,5,5,5,0,-5],[-10,5,5,5,5,5,0,-10],
+        [-10,0,5,0,0,0,0,-10],[-20,-10,-10,-5,-5,-10,-10,-20],
+      ],
+      K:[
+        [-30,-40,-40,-50,-50,-40,-40,-30],[-30,-40,-40,-50,-50,-40,-40,-30],
+        [-30,-40,-40,-50,-50,-40,-40,-30],[-30,-40,-40,-50,-50,-40,-40,-30],
+        [-20,-30,-30,-40,-40,-30,-30,-20],[-10,-20,-20,-20,-20,-20,-20,-10],
+        [20,20,0,0,0,0,20,20],[20,30,10,0,0,10,30,20],
+      ],
+    };
+
+    // ─── Board Init ───────────────────────────────────────────────────────────
+    function initBoard() {
+      const board = Array(8).fill(null).map(() => Array(8).fill(null));
+      const back = ["R","N","B","Q","K","B","N","R"];
+      back.forEach((p,c) => { board[0][c]=`b${p}`; board[7][c]=`w${p}`; });
+      for (let c=0;c<8;c++) { board[1][c]="bP"; board[6][c]="wP"; }
+      return board;
+    }
+
+    // ─── Chess Logic ──────────────────────────────────────────────────────────
+    const col  = p => p ? p[0] : null;
+    const typ  = p => p ? p[1] : null;
+    const opp  = c => c==="w" ? "b" : "w";
+    const inB  = (r,c) => r>=0&&r<8&&c>=0&&c<8;
+
+    function rawMoves(board, r, c, state) {
+      const piece = board[r][c]; if (!piece) return [];
+      const cl = col(piece), t = typ(piece), moves = [];
+      const add = (tr,tc) => { if (inB(tr,tc) && col(board[tr][tc])!==cl) moves.push([tr,tc]); };
+      const slide = (dr,dc) => {
+        let nr=r+dr, nc=c+dc;
+        while (inB(nr,nc)) {
+          if (board[nr][nc]) { if (col(board[nr][nc])!==cl) moves.push([nr,nc]); break; }
+          moves.push([nr,nc]); nr+=dr; nc+=dc;
+        }
+      };
+      if (t==="P") {
+        const dir=cl==="w"?-1:1, sr=cl==="w"?6:1;
+        if (inB(r+dir,c)&&!board[r+dir][c]) {
+          moves.push([r+dir,c]);
+          if (r===sr&&!board[r+2*dir][c]) moves.push([r+2*dir,c]);
+        }
+        for (const dc of [-1,1]) {
+          if (inB(r+dir,c+dc)) {
+            if (col(board[r+dir][c+dc])===opp(cl)) moves.push([r+dir,c+dc]);
+            else if (state.enPassant&&state.enPassant[0]===r+dir&&state.enPassant[1]===c+dc) moves.push([r+dir,c+dc]);
+          }
+        }
+      } else if (t==="N") {
+        for (const [dr,dc] of [[-2,-1],[-2,1],[-1,-2],[-1,2],[1,-2],[1,2],[2,-1],[2,1]]) add(r+dr,c+dc);
+      } else if (t==="B") { for (const [dr,dc] of [[-1,-1],[-1,1],[1,-1],[1,1]]) slide(dr,dc); }
+      else if (t==="R") { for (const [dr,dc] of [[-1,0],[1,0],[0,-1],[0,1]]) slide(dr,dc); }
+      else if (t==="Q") { for (const [dr,dc] of [[-1,-1],[-1,1],[1,-1],[1,1],[-1,0],[1,0],[0,-1],[0,1]]) slide(dr,dc); }
+      else if (t==="K") {
+        for (const [dr,dc] of [[-1,-1],[-1,0],[-1,1],[0,-1],[0,1],[1,-1],[1,0],[1,1]]) add(r+dr,c+dc);
+        const cr=cl==="w"?7:0;
+        if (r===cr&&c===4) {
+          const {castling}=state;
+          if (castling[cl].K&&!board[cr][5]&&!board[cr][6]&&board[cr][7]===`${cl}R`) moves.push([cr,6]);
+          if (castling[cl].Q&&!board[cr][3]&&!board[cr][2]&&!board[cr][1]&&board[cr][0]===`${cl}R`) moves.push([cr,2]);
+        }
+      }
+      return moves;
+    }
+
+    function isInCheck(board, cl, state) {
+      let kr=-1, kc=-1;
+      for (let r=0;r<8;r++) for (let c=0;c<8;c++) if (board[r][c]===`${cl}K`) { kr=r; kc=c; }
+      for (let r=0;r<8;r++) for (let c=0;c<8;c++)
+        if (col(board[r][c])===opp(cl) && rawMoves(board,r,c,state).some(([tr,tc])=>tr===kr&&tc===kc)) return true;
+      return false;
+    }
+
+    function applyMove(board, from, to, state) {
+      const nb=board.map(row=>[...row]);
+      const [fr,fc]=from, [tr,tc]=to;
+      const piece=nb[fr][fc], cl=col(piece), t=typ(piece);
+      let captured=nb[tr][tc], newEP=null;
+      const newCastling={w:{...state.castling.w},b:{...state.castling.b}};
+      nb[tr][tc]=piece; nb[fr][fc]=null;
+      if (t==="P"&&!captured&&fc!==tc) { captured=nb[fr][tc]; nb[fr][tc]=null; }
+      if (t==="P"&&Math.abs(tr-fr)===2) newEP=[(fr+tr)/2,fc];
+      if (t==="K") {
+        if (tc===6) { nb[tr][5]=nb[tr][7]; nb[tr][7]=null; }
+        if (tc===2) { nb[tr][3]=nb[tr][0]; nb[tr][0]=null; }
+        newCastling[cl].K=false; newCastling[cl].Q=false;
+      }
+      if (t==="R") { if (fc===7) newCastling[cl].K=false; if (fc===0) newCastling[cl].Q=false; }
+      if (captured&&typ(captured)==="R") {
+        const op=opp(cl);
+        if (tc===7) newCastling[op].K=false; if (tc===0) newCastling[op].Q=false;
+      }
+      if (t==="P"&&(tr===0||tr===7)) nb[tr][tc]=`${cl}Q`;
+      return {board:nb, enPassant:newEP, castling:newCastling, captured};
+    }
+
+    function legalMoves(board, r, c, state) {
+      const piece=board[r][c]; if (!piece) return [];
+      const cl=col(piece);
+      return rawMoves(board,r,c,state).filter(([tr,tc])=>{
+        const {board:nb,castling:nc,enPassant:ne}=applyMove(board,[r,c],[tr,tc],state);
+        if (typ(piece)==="K"&&Math.abs(tc-c)===2) {
+          const midC=(c+tc)/2;
+          const {board:mb}=applyMove(board,[r,c],[r,midC],state);
+          if (isInCheck(mb,cl,{...state,castling:nc})) return false;
+        }
+        return !isInCheck(nb,cl,{...state,castling:nc,enPassant:ne});
+      });
+    }
+
+    function allLegalMoves(board, cl, state) {
+      const moves=[];
+      for (let r=0;r<8;r++) for (let c=0;c<8;c++)
+        if (col(board[r][c])===cl) legalMoves(board,r,c,state).forEach(to=>moves.push([[r,c],to]));
+      return moves;
+    }
+
+    // ─── AI ───────────────────────────────────────────────────────────────────
+    function evaluate(board) {
+      let score=0;
+      for (let r=0;r<8;r++) for (let c=0;c<8;c++) {
+        const p=board[r][c]; if (!p) continue;
+        const cl=col(p), t=typ(p);
+        const tableVal=cl==="w"?POSITION_TABLES[t][r][c]:POSITION_TABLES[t][7-r][c];
+        score+=(cl==="b"?1:-1)*(PIECE_VALUES[t]+tableVal);
+      }
+      return score;
+    }
+
+    function minimax(board, depth, alpha, beta, maximizing, state) {
+      const cl=maximizing?"b":"w";
+      const moves=allLegalMoves(board,cl,state);
+      if (depth===0||moves.length===0) {
+        if (moves.length===0) { if (isInCheck(board,cl,state)) return maximizing?-100000:100000; return 0; }
+        return evaluate(board);
+      }
+      if (maximizing) {
+        let best=-Infinity;
+        for (const [from,to] of moves) {
+          const {board:nb,castling,enPassant}=applyMove(board,from,to,state);
+          best=Math.max(best,minimax(nb,depth-1,alpha,beta,false,{...state,castling,enPassant}));
+          alpha=Math.max(alpha,best); if (beta<=alpha) break;
+        }
+        return best;
+      } else {
+        let best=Infinity;
+        for (const [from,to] of moves) {
+          const {board:nb,castling,enPassant}=applyMove(board,from,to,state);
+          best=Math.min(best,minimax(nb,depth-1,alpha,beta,true,{...state,castling,enPassant}));
+          beta=Math.min(beta,best); if (beta<=alpha) break;
+        }
+        return best;
+      }
+    }
+
+    function getBestMove(board, state) {
+      const moves=allLegalMoves(board,"b",state);
+      if (!moves.length) return null;
+      let bestVal=-Infinity, bestMove=null;
+      for (const [from,to] of moves) {
+        const {board:nb,castling,enPassant}=applyMove(board,from,to,state);
+        const val=minimax(nb,2,-Infinity,Infinity,false,{...state,castling,enPassant});
+        if (val>bestVal) { bestVal=val; bestMove=[from,to]; }
+      }
+      return bestMove;
+    }
+
+    // ─── Responsive Hook ──────────────────────────────────────────────────────
+    function useWindowSize() {
+      const [w, setW] = useState(window.innerWidth);
+      useEffect(() => {
+        const h = () => setW(window.innerWidth);
+        window.addEventListener("resize", h);
+        return () => window.removeEventListener("resize", h);
+      }, []);
+      return w;
+    }
+
+    // ─── Initial State ────────────────────────────────────────────────────────
+    const INIT_STATE = {
+      enPassant: null,
+      castling: { w:{K:true,Q:true}, b:{K:true,Q:true} },
+    };
+
+    // ─── CapturedBar ──────────────────────────────────────────────────────────
+    function CapturedBar({ pieces, label, width, cellSize }) {
+      if (!pieces.length) return <div style={{height:24}} />;
+      return (
+        <div style={{
+          display:"flex", alignItems:"center", flexWrap:"wrap", gap:2,
+          minHeight:28, padding:"3px 8px",
+          background:"rgba(255,255,255,0.04)", borderRadius:8,
+          width, maxWidth:"100%", boxSizing:"border-box",
+        }}>
+          <span style={{color:"#7a6040", fontSize: cellSize<45?"0.65rem":"0.75rem", marginRight:4}}>{label}: </span>
+          {pieces.map((p,i) => (
+            <span key={i} style={{fontSize: Math.max(0.8,cellSize/50)+"rem", opacity:0.7}}>{PIECES[p]||p}</span>
+          ))}
+        </div>
+      );
+    }
+
+    // ─── Main Component ───────────────────────────────────────────────────────
+    function ChessGame() {
+      const winWidth = useWindowSize();
+      const CELL = Math.min(60, Math.floor((winWidth - 64) / 8));
+      const BOARD_SIZE = CELL * 8;
+      const PIECE_FONT = Math.round(CELL * 0.72);
+      const LABEL_FS = Math.max(9, CELL * 0.22);
+
+      const [board, setBoard] = useState(initBoard);
+      const [gameState, setGameState] = useState(INIT_STATE);
+      const [selected, setSelected] = useState(null);
+      const [highlights, setHighlights] = useState([]);
+      const [turn, setTurn] = useState("w");
+      const [status, setStatus] = useState("플레이어 차례");
+      const [history, setHistory] = useState([]);
+      const [capturedW, setCapturedW] = useState([]);
+      const [capturedB, setCapturedB] = useState([]);
+      const [checkedKing, setCheckedKing] = useState(null);
+      const [lastMove, setLastMove] = useState(null);
+      const thinking = useRef(false);
+
+      const updateStatus = useCallback((b, t, gs) => {
+        const inCheck = isInCheck(b, t, gs);
+        const moves = allLegalMoves(b, t, gs);
+        let kr=-1, kc=-1;
+        for (let r=0;r<8;r++) for (let c=0;c<8;c++) if (b[r][c]===`${t}K`) { kr=r; kc=c; }
+        if (!moves.length) {
+          setStatus(inCheck ? (t==="w"?"체크메이트! 흑 승리 🏆":"체크메이트! 백 승리 🏆") : "스테일메이트! 무승부 🤝");
+          setCheckedKing(inCheck?[kr,kc]:null);
+          return "end";
+        }
+        if (inCheck) { setStatus(t==="w"?"체크! 킹을 보호하세요 ⚠️":"컴퓨터 체크!"); setCheckedKing([kr,kc]); }
+        else { setStatus(t==="w"?"플레이어 차례":"컴퓨터 생각 중..."); setCheckedKing(null); }
+        return "ongoing";
+      }, []);
+
+      // Computer move
+      useEffect(() => {
+        if (turn!=="b"||thinking.current) return;
+        if (!allLegalMoves(board,"b",gameState).length) return;
+        thinking.current = true;
+        setTimeout(() => {
+          const move = getBestMove(board, gameState);
+          if (move) {
+            const [from, to] = move;
+            const result = applyMove(board, from, to, gameState);
+            const newGs = {...gameState, castling:result.castling, enPassant:result.enPassant};
+            setHistory(h => [...h, {board, gameState, capturedW, capturedB, lastMove}]);
+            if (result.captured) setCapturedW(prev => [...prev, result.captured]);
+            setBoard(result.board);
+            setGameState(newGs);
+            setLastMove({from, to});
+            setTurn("w");
+            updateStatus(result.board, "w", newGs);
+          }
+          thinking.current = false;
+        }, 300);
+      }, [turn, board, gameState, updateStatus, capturedW, capturedB, lastMove]);
+
+      function handleClick(r, c) {
+        if (turn!=="w") return;
+        const piece = board[r][c];
+        if (selected) {
+          const [sr,sc] = selected;
+          if (highlights.some(([hr,hc])=>hr===r&&hc===c)) {
+            const result = applyMove(board, [sr,sc], [r,c], gameState);
+            const newGs = {...gameState, castling:result.castling, enPassant:result.enPassant};
+            setHistory(h => [...h, {board, gameState, capturedW, capturedB, lastMove}]);
+            if (result.captured) setCapturedB(prev => [...prev, result.captured]);
+            setBoard(result.board);
+            setGameState(newGs);
+            setLastMove({from:[sr,sc], to:[r,c]});
+            setSelected(null); setHighlights([]);
+            const res = updateStatus(result.board, "b", newGs);
+            if (res!=="end") setTurn("b");
+            return;
+          }
+          setSelected(null); setHighlights([]);
+        }
+        if (piece && col(piece)==="w") {
+          setSelected([r,c]);
+          setHighlights(legalMoves(board, r, c, gameState));
+        }
+      }
+
+      function handleUndo() {
+        if (history.length<2) return;
+        const prev = history[history.length-2];
+        setBoard(prev.board); setGameState(prev.gameState);
+        setCapturedW(prev.capturedW); setCapturedB(prev.capturedB);
+        setLastMove(prev.lastMove);
+        setHistory(h=>h.slice(0,-2));
+        setSelected(null); setHighlights([]);
+        setTurn("w");
+        updateStatus(prev.board, "w", prev.gameState);
+      }
+
+      function handleNewGame() {
+        const b = initBoard();
+        setBoard(b); setGameState(INIT_STATE);
+        setSelected(null); setHighlights([]);
+        setTurn("w"); setHistory([]);
+        setCapturedW([]); setCapturedB([]);
+        setCheckedKing(null); setLastMove(null);
+        setStatus("플레이어 차례");
+        thinking.current = false;
+      }
+
+      const canUndo = history.length >= 2;
+      const isEnd = status.includes("체크메이트")||status.includes("스테일메이트");
+      const statusBg = isEnd?"rgba(212,175,55,0.15)":turn==="b"?"rgba(255,100,100,0.1)":"rgba(100,200,100,0.1)";
+      const statusBorder = isEnd?"#d4af37":turn==="b"?"#ff6464":"#64c864";
+
+      return (
+        <div style={{
+          minHeight:"100vh", background:"linear-gradient(135deg,#0d0d0d 0%,#1a1208 50%,#0d0d0d 100%)",
+          display:"flex", alignItems:"center", justifyContent:"center",
+          fontFamily:"Georgia,serif", padding:"12px 8px", boxSizing:"border-box",
+        }}>
+          <div style={{display:"flex", flexDirection:"column", alignItems:"center", gap:10, width:"100%"}}>
+
+            {/* Title */}
+            <h1 style={{
+              color:"#d4af37", fontSize: CELL<45?"1.4rem":"2.2rem", fontWeight:"bold",
+              letterSpacing:"0.3em", margin:0, textShadow:"0 0 20px rgba(212,175,55,0.5)",
+              fontVariant:"small-caps",
+            }}>♟ CHESS</h1>
+
+            {/* Status */}
+            <div style={{
+              padding:"7px 16px", borderRadius:24, border:`1px solid ${statusBorder}`,
+              background:statusBg, color:"#e8d5a3", textAlign:"center", transition:"all 0.3s",
+              width:BOARD_SIZE+36, maxWidth:"100%", boxSizing:"border-box",
+              fontSize: CELL<45?"0.78rem":"0.9rem",
+            }}>
+              {status}
+            </div>
+
+            {/* Captured by black */}
+            <CapturedBar pieces={capturedB} label="흑이 획득" width={BOARD_SIZE+36} cellSize={CELL} />
+
+            {/* Board wrapper */}
+            <div style={{display:"flex", alignItems:"center", gap:4}}>
+
+              {/* Left rank labels */}
+              <div style={{display:"flex", flexDirection:"column", height:BOARD_SIZE, justifyContent:"space-around", width:16, alignItems:"center"}}>
+                {[8,7,6,5,4,3,2,1].map(n=>(
+                  <span key={n} style={{color:"#a08050", fontSize:LABEL_FS, fontFamily:"monospace", width:16, textAlign:"center"}}>{n}</span>
+                ))}
+              </div>
+
+              <div>
+                {/* File labels top */}
+                <div style={{display:"flex", width:BOARD_SIZE, justifyContent:"space-around", padding:"2px 0"}}>
+                  {"abcdefgh".split("").map(l=>(
+                    <span key={l} style={{color:"#a08050", fontSize:LABEL_FS, fontFamily:"monospace", width:CELL, textAlign:"center"}}>{l}</span>
+                  ))}
+                </div>
+
+                {/* Board */}
+                <div style={{
+                  display:"grid",
+                  gridTemplateColumns:`repeat(8,${CELL}px)`,
+                  gridTemplateRows:`repeat(8,${CELL}px)`,
+                  border:"3px solid #6b4c2a",
+                  boxShadow:"0 0 40px rgba(0,0,0,0.8),0 0 80px rgba(212,175,55,0.15)",
+                  borderRadius:2,
+                  touchAction:"manipulation",
+                }}>
+                  {board.map((row,r)=>row.map((piece,c)=>{
+                    const isLight=(r+c)%2===0;
+                    const isSel=selected&&selected[0]===r&&selected[1]===c;
+                    const isHL=highlights.some(([hr,hc])=>hr===r&&hc===c);
+                    const isCheck=checkedKing&&checkedKing[0]===r&&checkedKing[1]===c;
+                    const isLast=lastMove&&((lastMove.from[0]===r&&lastMove.from[1]===c)||(lastMove.to[0]===r&&lastMove.to[1]===c));
+                    const canCapture=isHL&&piece;
+                    let bg=isLight?"#e8cfa0":"#a0744a";
+                    if (isLast) bg=isLight?"#cdd16e":"#aaa23a";
+                    if (isSel) bg="#f6f669";
+                    if (isCheck) bg="#ff4444";
+                    const dotSz=Math.round(CELL*0.3);
+                    const capSz=CELL-4;
+                    return (
+                      <div key={`${r}${c}`} onClick={()=>handleClick(r,c)} style={{
+                        width:CELL, height:CELL, display:"flex", alignItems:"center", justifyContent:"center",
+                        background:bg, position:"relative", transition:"background 0.2s",
+                        cursor:(col(piece)==="w"&&turn==="w")||isHL?"pointer":"default",
+                        WebkitTapHighlightColor:"transparent", userSelect:"none",
+                      }}>
+                        {isHL&&!canCapture&&(
+                          <div style={{position:"absolute",width:dotSz,height:dotSz,borderRadius:"50%",background:"rgba(0,0,0,0.35)",zIndex:1}} />
+                        )}
+                        {canCapture&&(
+                          <div style={{position:"absolute",width:capSz,height:capSz,borderRadius:"50%",border:`${Math.max(3,CELL*0.07)}px solid rgba(0,0,0,0.35)`,zIndex:1,boxSizing:"border-box"}} />
+                        )}
+                        {piece&&(
+                          <span style={{
+                            fontSize:PIECE_FONT, lineHeight:1, userSelect:"none", zIndex:2, position:"relative",
+                            textShadow:col(piece)==="w"?"0 1px 3px rgba(0,0,0,0.8)":"0 1px 3px rgba(255,255,255,0.2)",
+                            filter:isSel?"drop-shadow(0 0 6px #FFD700)":undefined,
+                            transform:isSel?"scale(1.15)":"scale(1)",
+                            transition:"transform 0.15s,filter 0.15s",
+                            display:"block",
+                          }}>
+                            {PIECES[piece]}
+                          </span>
+                        )}
+                      </div>
+                    );
+                  }))}
+                </div>
+
+                {/* File labels bottom */}
+                <div style={{display:"flex", width:BOARD_SIZE, justifyContent:"space-around", padding:"2px 0"}}>
+                  {"abcdefgh".split("").map(l=>(
+                    <span key={l} style={{color:"#a08050", fontSize:LABEL_FS, fontFamily:"monospace", width:CELL, textAlign:"center"}}>{l}</span>
+                  ))}
+                </div>
+              </div>
+
+              {/* Right rank labels */}
+              <div style={{display:"flex", flexDirection:"column", height:BOARD_SIZE, justifyContent:"space-around", width:16, alignItems:"center"}}>
+                {[8,7,6,5,4,3,2,1].map(n=>(
+                  <span key={n} style={{color:"#a08050", fontSize:LABEL_FS, fontFamily:"monospace", width:16, textAlign:"center"}}>{n}</span>
+                ))}
+              </div>
+            </div>
+
+            {/* Captured by white */}
+            <CapturedBar pieces={capturedW} label="백이 획득" width={BOARD_SIZE+36} cellSize={CELL} />
+
+            {/* Buttons */}
+            <div style={{display:"flex", gap:10, marginTop:4, width:BOARD_SIZE+36, maxWidth:"100%"}}>
+              <button onClick={handleUndo} disabled={!canUndo||isEnd} style={{
+                flex:1, padding:CELL<45?"12px 8px":"10px 24px",
+                background:"rgba(255,255,255,0.07)", border:"1px solid rgba(212,175,55,0.3)",
+                borderRadius:8, color:"#d4af37", cursor:"pointer",
+                fontSize:CELL<45?"0.85rem":"0.95rem", letterSpacing:"0.05em",
+                fontFamily:"Georgia,serif", transition:"all 0.2s", opacity:(!canUndo||isEnd)?0.4:1,
+                WebkitTapHighlightColor:"transparent", touchAction:"manipulation",
+              }}>↩ 수 번복</button>
+              <button onClick={handleNewGame} style={{
+                flex:1, padding:CELL<45?"12px 8px":"10px 24px",
+                background:"rgba(212,175,55,0.15)", border:"1px solid rgba(212,175,55,0.6)",
+                borderRadius:8, color:"#d4af37", cursor:"pointer",
+                fontSize:CELL<45?"0.85rem":"0.95rem", letterSpacing:"0.05em",
+                fontFamily:"Georgia,serif", transition:"all 0.2s",
+                WebkitTapHighlightColor:"transparent", touchAction:"manipulation",
+              }}>✦ 새 게임</button>
+            </div>
+
+            <p style={{color:"#4a3820", fontSize:CELL<45?"0.65rem":"0.75rem", margin:0, letterSpacing:"0.05em"}}>
+              백(하단): 플레이어 &nbsp;|&nbsp; 흑(상단): 컴퓨터
+            </p>
+          </div>
+        </div>
+      );
+    }
+
+    const root = ReactDOM.createRoot(document.getElementById("root"));
+    root.render(<ChessGame />);
+  </script>
+</body>
+</html>
